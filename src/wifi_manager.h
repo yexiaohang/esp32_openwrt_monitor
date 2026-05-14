@@ -16,14 +16,12 @@ public:
     void begin();
     void loop();
     bool isConnected();
-    String getIP();
     WifiState getState();
     int getConnectAttempts();
     unsigned long getStateTime();
 
 private:
     WifiState _state = WIFI_STATE_IDLE;
-    unsigned long _lastAttempt = 0;
     unsigned long _stateStart = 0;
     int _connectAttempts = 0;
 

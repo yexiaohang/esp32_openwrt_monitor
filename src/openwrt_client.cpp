@@ -12,49 +12,17 @@ void OpenWrtClient::begin() {
     _hasProcStat = false;
 }
 
-String OpenWrtClient::_rpcCall(const String &url, const String &body, bool useBasicAuth) {
+String OpenWrtClient::_rpcCall(const String &url, const String &body) {
     HTTPClient http;
     http.begin(url);
     http.setConnectTimeout(HTTP_TIMEOUT_MS);
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.addHeader("Content-Type", "application/json");
 
-    if (useBasicAuth) {
-        String auth = String(ROUTER_USER) + ":" + String(ROUTER_PASS);
-        String encoded = "";
-        const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        int i = 0, len = auth.length();
-        unsigned char c3[3], c4[4];
-        int j = 0;
-        while (len--) {
-            c3[j++] = auth[i++];
-            if (j == 3) {
-                c4[0] = (c3[0] & 0xfc) >> 2;
-                c4[1] = ((c3[0] & 0x03) << 4) | ((c3[1] & 0xf0) >> 4);
-                c4[2] = ((c3[1] & 0x0f) << 2) | ((c3[2] & 0xc0) >> 6);
-                c4[3] = c3[2] & 0x3f;
-                for (j = 0; j < 4; j++) encoded += b64[c4[j]];
-                j = 0;
-            }
-        }
-        if (j) {
-            for (int k = j; k < 3; k++) c3[k] = 0;
-            c4[0] = (c3[0] & 0xfc) >> 2;
-            c4[1] = ((c3[0] & 0x03) << 4) | ((c3[1] & 0xf0) >> 4);
-            c4[2] = ((c3[1] & 0x0f) << 2) | ((c3[2] & 0xc0) >> 6);
-            for (int k = 0; k < j + 1; k++) encoded += b64[c4[k]];
-            while (j++ < 3) encoded += '=';
-        }
-        http.addHeader("Authorization", "Basic " + encoded);
-    }
-
     int code = http.POST(body);
     String payload = "";
     if (code > 0) {
         payload = http.getString();
-        // Serial.printf("[HTTP] %s -> %d\n", url.c_str(), code);
-    } else {
-        // Serial.printf("[HTTP] %s error: %s\n", url.c_str(), http.errorToString(code).c_str());
     }
     http.end();
     return payload;
@@ -63,10 +31,9 @@ String OpenWrtClient::_rpcCall(const String &url, const String &body, bool useBa
 bool OpenWrtClient::_login() {
     String baseUrl = String("http://") + ROUTER_IP + ":" + String(ROUTER_PORT);
 
-    // Serial.println("[API] Trying ubus auth...");
     String ubusUrl = baseUrl + "/ubus";
     String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"call\",\"params\":[\"00000000000000000000000000000000\",\"session\",\"login\",{\"username\":\"" + String(ROUTER_USER) + "\",\"password\":\"" + String(ROUTER_PASS) + "\"}]}";
-    String resp = _rpcCall(ubusUrl, body, false);
+    String resp = _rpcCall(ubusUrl, body);
 
     if (resp.length() > 0) {
         JsonDocument doc;
@@ -79,7 +46,6 @@ bool OpenWrtClient::_login() {
                     if (token && strlen(token) > 5) {
                         _sessionId = String(token);
                         _apiMode = 1;
-                        // Serial.printf("[API] ubus auth OK, session: %s\n", _sessionId.c_str());
                         return true;
                     }
                 }
@@ -87,56 +53,46 @@ bool OpenWrtClient::_login() {
         }
     }
 
-    // Serial.println("[API] All auth methods failed");
     return false;
 }
 
 String OpenWrtClient::_ubusCall(const String &obj, const String &method, const String &params) {
     String baseUrl = String("http://") + ROUTER_IP + ":" + String(ROUTER_PORT) + "/ubus";
     String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"call\",\"params\":[\"" + _sessionId + "\",\"" + obj + "\",\"" + method + "\"," + params + "]}";
-    return _rpcCall(baseUrl, body, false);
+    return _rpcCall(baseUrl, body);
 }
 
 bool OpenWrtClient::_readProcStat(float &cpuUsage) {
     String resp = _ubusCall("file", "read", "{\"path\":\"/proc/stat\"}");
     if (resp.length() == 0) {
-        // Serial.println("[cpu] file.read resp empty");
         return false;
     }
-    // Serial.printf("[cpu] file.read resp len=%d preview: %s\n", resp.length(), resp.substring(0, 300).c_str());
 
     JsonDocument doc;
     DeserializationError err = deserializeJson(doc, resp);
     if (err) {
-        // Serial.printf("[cpu] json parse failed: %s\n", err.c_str());
         return false;
     }
     JsonArray result = doc["result"];
     if (result.isNull() || result.size() < 2 || result[0].as<int>() != 0) {
-        // Serial.printf("[cpu] result invalid, size=%d\n", result.isNull() ? 0 : result.size());
         return false;
     }
 
     const char* content = result[1]["data"];
     if (!content) {
-        // Serial.println("[cpu] no data field in result");
         return false;
     }
-    // Serial.printf("[cpu] data first 200 chars: %.200s\n", content);
 
     String data = String(content);
     int nlIdx = data.indexOf('\n');
     if (nlIdx < 0) return false;
 
     String firstLine = data.substring(0, nlIdx);
-    // Serial.printf("[cpu] firstLine: %s\n", firstLine.c_str());
     if (!firstLine.startsWith("cpu ")) return false;
 
     uint64_t user, nice, system, idle, iowait, irq, softirq, steal;
     int parsed = sscanf(firstLine.c_str(), "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
         &user, &nice, &system, &idle, &iowait, &irq, &softirq, &steal);
-    // Serial.printf("[cpu] parsed=%d user=%llu nice=%llu sys=%llu idle=%llu iow=%llu irq=%llu sirq=%llu\n",
-    //     parsed, user, nice, system, idle, iowait, irq, softirq);
     if (parsed < 4) return false;
 
     uint64_t idleAll = idle + iowait;
@@ -166,7 +122,6 @@ bool OpenWrtClient::_readProcStat(float &cpuUsage) {
     }
     if (coreCount > 0) _cpuCores = coreCount;
 
-    // Serial.printf("[cpu] gotDelta=%d cpuUsage=%.1f cores=%d\n", gotDelta, cpuUsage, _cpuCores);
     return gotDelta;
 }
 
@@ -178,9 +133,7 @@ bool OpenWrtClient::fetchStatus(RouterStatus &status) {
         if (!_login()) return false;
     }
 
-    // Serial.println("[fetch] system.info...");
     String sysResp = _ubusCall("system", "info", "{}");
-    // Serial.printf("[fetch] system.info resp=%s\n", sysResp.substring(0, 200).c_str());
 
     if (sysResp.length() > 0) {
         JsonDocument doc;
@@ -191,7 +144,6 @@ bool OpenWrtClient::fetchStatus(RouterStatus &status) {
 
                 if (!info["uptime"].isNull()) {
                     status.uptime = info["uptime"].as<uint32_t>();
-                    // Serial.printf("[fetch] uptime=%u\n", status.uptime);
                 }
 
                 JsonArray load = info["load"];
@@ -199,8 +151,6 @@ bool OpenWrtClient::fetchStatus(RouterStatus &status) {
                     status.loadAvg1 = load[0].as<float>() / 65536.0f;
                     status.loadAvg5 = load[1].as<float>() / 65536.0f;
                     status.loadAvg15 = load[2].as<float>() / 65536.0f;
-                    // Serial.printf("[fetch] load=%.2f %.2f %.2f\n",
-                    //     status.loadAvg1, status.loadAvg5, status.loadAvg15);
                 }
 
                 JsonObject memory = info["memory"];
@@ -221,8 +171,6 @@ bool OpenWrtClient::fetchStatus(RouterStatus &status) {
                         uint32_t used = memTotal - memFree;
                         status.memUsage = (float)used / memTotal * 100.0f;
                     }
-                    // Serial.printf("[fetch] mem total=%uMB free=%uMB buf=%uMB usage=%.1f\n",
-                    //     status.memTotal, status.memFree, status.memBuffered, status.memUsage);
                 }
             }
         }
@@ -232,17 +180,13 @@ bool OpenWrtClient::fetchStatus(RouterStatus &status) {
     if (_readProcStat(procCpu)) {
         status.cpuUsage = procCpu;
         status.cpuCores = _cpuCores;
-        // Serial.printf("[fetch] cpu from /proc/stat: %.1f%% cores=%d\n", status.cpuUsage, _cpuCores);
     } else {
         if (_cpuCores <= 0) _cpuCores = 1;
         status.cpuUsage = status.loadAvg1 * 100.0f;
         status.cpuCores = _cpuCores;
-        // Serial.printf("[fetch] cpu loadavg: %.1f%% cores=%d load=%.2f\n", status.cpuUsage, _cpuCores, status.loadAvg1);
     }
 
-    // Serial.println("[fetch] network.interface.dump...");
     String netResp = _ubusCall("network.interface", "dump", "{}");
-    // Serial.printf("[fetch] net resp len=%d\n", netResp.length());
 
     String wanDevice = "";
 
@@ -268,7 +212,6 @@ bool OpenWrtClient::fetchStatus(RouterStatus &status) {
                             if (l3dev && strlen(l3dev) > 0) {
                                 wanDevice = String(l3dev);
                             }
-                            // Serial.printf("[fetch] wan ip=%s dev=%s\n", status.wanIP.c_str(), wanDevice.c_str());
                         }
 
                     }
@@ -278,7 +221,6 @@ bool OpenWrtClient::fetchStatus(RouterStatus &status) {
     }
 
     if (wanDevice.length() > 0) {
-        // Serial.printf("[fetch] querying wan device: %s\n", wanDevice.c_str());
         String devResp = _ubusCall("network.device", "status", "{\"name\":\"" + wanDevice + "\"}");
         if (devResp.length() > 0 && devResp.indexOf("\"result\":[6]") < 0) {
             JsonDocument doc;
@@ -306,14 +248,11 @@ bool OpenWrtClient::fetchStatus(RouterStatus &status) {
                         _lastRxBytes = rxKB;
                         _lastTxBytes = txKB;
                         _lastFetchTime = now;
-                        // Serial.printf("[fetch] wan rx=%llu tx=%llu rxRate=%u txRate=%u\n",
-                        //     rxBytes, txBytes, status.rxRate, status.txRate);
                     }
                 }
             }
         }
     } else {
-        // Serial.println("[fetch] no wan device found, trying eth1...");
         String devResp = _ubusCall("network.device", "status", "{\"name\":\"eth1\"}");
         if (devResp.length() > 0 && devResp.indexOf("\"result\":[6]") < 0) {
             JsonDocument doc;
@@ -341,14 +280,12 @@ bool OpenWrtClient::fetchStatus(RouterStatus &status) {
                         _lastRxBytes = rxKB;
                         _lastTxBytes = txKB;
                         _lastFetchTime = now;
-                        // Serial.printf("[fetch] eth1 rx=%llu tx=%llu\n", rxBytes, txBytes);
                     }
                 }
             }
         }
     }
 
-    // Serial.println("[fetch] luci...");
     String leaseResp = _ubusCall("luci-rpc", "getDHCPLeases", "{}");
     if (leaseResp.length() > 0 && leaseResp.indexOf("\"result\":[6]") < 0) {
         JsonDocument doc;
@@ -362,9 +299,7 @@ bool OpenWrtClient::fetchStatus(RouterStatus &status) {
             }
         }
     }
-    // Serial.printf("[fetch] clients=%d\n", status.clients);
 
     status.valid = (status.memTotal > 0);
-    // Serial.printf("[fetch] valid=%d\n", status.valid);
     return status.valid;
 }

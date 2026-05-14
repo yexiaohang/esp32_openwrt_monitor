@@ -13,7 +13,6 @@ WifiManager wifi;
 OpenWrtClient api;
 DisplayManager display;
 
-// --- 跨核共享状态 ---
 volatile bool fetchRequested = false;
 volatile bool fetchDone = false;
 volatile bool fetchSuccess = false;
@@ -33,13 +32,13 @@ void fetchTask(void *pvParam) {
     }
 }
 
-// --- 主循环变量 ---
 unsigned long lastUpdate = 0;
 unsigned long lastDisplay = 0;
 unsigned long lastLedToggle = 0;
 unsigned long lastTimeRefresh = 0;
 bool wasConnected = false;
 bool ntpSynced = false;
+bool firstConnect = false;
 
 void setup() {
     pinMode(2, OUTPUT);
@@ -87,6 +86,7 @@ void loop() {
     if (!connected) {
         if (wasConnected) {
             wasConnected = false;
+            firstConnect = false;
             digitalWrite(2, LOW);
             lastDisplay = 0;
         } else if (wifi.getState() == WIFI_STATE_FAILED) {
@@ -105,11 +105,19 @@ void loop() {
     } else {
         if (!wasConnected) {
             wasConnected = true;
+            firstConnect = true;
             lastUpdate = 0;
             if (!ntpSynced) {
                 configTime(NTP_GMT_OFFSET, NTP_DAYLIGHT, ROUTER_IP);
                 ntpSynced = true;
             }
+            display.update({}, true);
+        }
+
+        if (firstConnect && !fetchRequested && !fetchDone && millis() - lastUpdate > 100) {
+            lastUpdate = millis();
+            fetchRequested = true;
+            firstConnect = false;
         }
 
         if (millis() - lastLedToggle > 500) {

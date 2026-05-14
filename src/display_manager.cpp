@@ -1,24 +1,28 @@
 #include "display_manager.h"
 #include <time.h>
+#include <Fonts/FreeSansBold12pt7b.h>
+#include <Fonts/FreeSans9pt7b.h>
 
 #define COLOR_BG        0x0000
 #define COLOR_WHITE     0xFFFF
 #define COLOR_GREEN     0x07E0
 #define COLOR_RED       0xF800
 #define COLOR_YELLOW    0xFFE0
-#define COLOR_CYAN      0x07FF
+#define COLOR_CYAN      0x06DF
 #define COLOR_ORANGE    0xFD20
-#define COLOR_GRAY      0x8410
-#define COLOR_DARKGRAY  0x4208
-#define COLOR_BLUE      0x001F
 #define COLOR_MAGENTA   0xF81F
-#define COLOR_BAR_BG    0x2104
-// #define MARGIN_R        2
-// #define MARGIN_B        2
-// #define DRAW_W          (SCREEN_WIDTH - MARGIN_R)
-// #define DRAW_H          (SCREEN_HEIGHT - MARGIN_B)
-#define DRAW_W          SCREEN_WIDTH
-#define DRAW_H          SCREEN_HEIGHT
+
+#define COL_TEXT        0xFFFF
+#define COL_LABEL       0x8C71
+#define COL_DIM         0x4A49
+#define COL_CARD        0x0C43
+#define COL_BORDER      0x1CE6
+#define COL_BAR_BG      0x18A3
+#define COL_HIGHLIGHT   0x2D4B
+#define COL_STATUS_BG   0x08A2
+
+#define PAD             4
+#define CARD_R          3
 
 void DisplayManager::begin() {
     pinMode(TFT_BLK, OUTPUT);
@@ -27,12 +31,11 @@ void DisplayManager::begin() {
     SPI.begin(TFT_SCLK, -1, TFT_MOSI, TFT_CS);
     SPI.setFrequency(40000000);
 
-    _tft = new Adafruit_ST7735(TFT_CS, TFT_DC, TFT_RST);
-    _tft->initR(INITR_MINI160x80);
+    _tft = new Adafruit_ST7789(TFT_CS, TFT_DC, TFT_RST);
+    _tft->init(SCREEN_WIDTH, SCREEN_HEIGHT);
     _tft->setSPISpeed(40000000);
-    _tft->setRotation(1);
-    _tft->invertDisplay(true);
-    _tft->fillScreen(ST7735_BLACK);
+    _tft->setRotation(2);
+    _tft->fillScreen(COLOR_BG);
 
     digitalWrite(TFT_BLK, HIGH);
 
@@ -44,68 +47,131 @@ void DisplayManager::begin() {
     _histFull = false;
 }
 
-uint16_t DisplayManager::_color565(uint8_t r, uint8_t g, uint8_t b) {
-    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+uint16_t DisplayManager::_barColor(float ratio) {
+    if (ratio > 0.8f) return COLOR_RED;
+    if (ratio > 0.5f) return COLOR_YELLOW;
+    return COLOR_GREEN;
 }
 
+// ─── Boot Screen ────────────────────────────────────────────
 void DisplayManager::showBootScreen() {
     _tft->fillScreen(COLOR_BG);
-    _tft->setTextSize(1);
+
+    int cx = SCREEN_WIDTH / 2;
+    int cy = SCREEN_HEIGHT / 2;
+
+    _tft->setFont(&FreeSansBold12pt7b);
     _tft->setTextColor(COLOR_CYAN);
-    _tft->setCursor(20, 20);
+    _tft->setCursor(34, cy - 22);
     _tft->print("OpenWrt");
-    _tft->setCursor(20, 32);
+
+    _tft->setFont(NULL);
+    _tft->setTextSize(2);
+    _tft->setTextColor(COLOR_WHITE);
+    _tft->setCursor(44, cy + 6);
     _tft->print("Monitor");
-    _tft->setTextColor(COLOR_GRAY);
-    _tft->setCursor(20, 50);
-    _tft->print("Booting...");
+
+    _tft->fillRect(cx - 60, cy + 34, 120, 1, COL_DIM);
+
+    _tft->setTextSize(1);
+    _tft->setTextColor(COL_DIM);
+    _tft->setCursor(56, cy + 42);
+    _tft->print("Starting up...");
+
+    _tft->fillCircle(cx - 44, 218, 3, COLOR_GREEN);
+    _tft->setTextSize(1);
+    _tft->setTextColor(COL_DIM);
+    _tft->setCursor(cx - 32, 214);
+    _tft->print("ESP32 OWRT MON");
 }
 
+// ─── Error Screen ───────────────────────────────────────────
 void DisplayManager::showError(const String &msg) {
     _tft->fillScreen(COLOR_BG);
-    _tft->setTextSize(1);
+
+    int cx = SCREEN_WIDTH / 2;
+
+    _tft->drawCircle(cx, 76, 22, COLOR_RED);
+    _tft->drawLine(cx - 12, 64, cx + 12, 88, COLOR_RED);
+    _tft->drawLine(cx + 12, 64, cx - 12, 88, COLOR_RED);
+
+    _tft->setFont(&FreeSansBold12pt7b);
     _tft->setTextColor(COLOR_RED);
-    _tft->setCursor(8, 28);
+    _tft->setCursor(56, 126);
     _tft->print("ERROR");
-    _tft->setTextColor(COLOR_GRAY);
-    _tft->setCursor(8, 43);
-    _tft->print(msg);
-}
+    _tft->setFont(NULL);
 
-void DisplayManager::showNoWifi() {
-    _tft->fillScreen(COLOR_BG);
     _tft->setTextSize(1);
-    _tft->setTextColor(COLOR_YELLOW);
-    _tft->setCursor(18, 23);
-    _tft->print("WiFi...");
-    _tft->setTextColor(COLOR_GRAY);
-    _tft->setCursor(18, 38);
-    _tft->print("Connecting");
+    _tft->setTextColor(COL_LABEL);
+    _tft->setCursor(16, 148);
+    _tft->print(msg);
+
+    _tft->fillRect(30, 172, 180, 1, COL_DIM);
+
+    _tft->setTextColor(COL_DIM);
+    _tft->setCursor(56, 184);
+    _tft->print("Check Router");
 }
 
+// ─── WiFi Connecting Screen ─────────────────────────────────
 void DisplayManager::showConnecting(int attempt, unsigned long elapsed) {
     _tft->fillScreen(COLOR_BG);
-    _tft->setTextSize(1);
 
+    int cx = SCREEN_WIDTH / 2;
+
+    bool ledOn = (millis() / 400) % 2;
+    _tft->fillCircle(cx - 50, 72, 4, ledOn ? COLOR_YELLOW : COL_DIM);
+    _tft->drawCircle(cx - 50, 72, 4, ledOn ? COLOR_YELLOW : COL_DIM);
+
+    _tft->setTextSize(1);
     _tft->setTextColor(COLOR_YELLOW);
-    _tft->setCursor(10, 20);
+    _tft->setCursor(cx - 38, 68);
     _tft->print("Connecting");
 
     int dots = (millis() / 300) % 4;
-    for (int i = 0; i < dots; i++) _tft->print(".");
+    _tft->setCursor(cx + 28, 68);
+    for (int i = 0; i < 4; i++) {
+        _tft->setTextColor(i < dots ? COLOR_YELLOW : COL_DIM);
+        _tft->print(".");
+    }
 
-    char buf[24];
-    _tft->setTextColor(COLOR_GRAY);
-    _tft->setCursor(10, 35);
-    snprintf(buf, sizeof(buf), "Attempt %d/3", attempt + 1);
+    _tft->fillRect(cx - 80, 92, 160, 1, COL_DIM);
+
+    char buf[32];
+    _tft->setTextColor(COLOR_CYAN);
+    _tft->setCursor(cx - 36, 110);
+    _tft->print(WIFI_SSID);
+
+    _tft->setTextColor(COL_LABEL);
+    _tft->setCursor(cx - 36, 130);
+    snprintf(buf, sizeof(buf), "%s:%d", ROUTER_IP, ROUTER_PORT);
     _tft->print(buf);
 
-    _tft->setCursor(10, 50);
-    unsigned long sec = elapsed / 1000;
-    snprintf(buf, sizeof(buf), "%lus", sec);
+    _tft->setTextColor(COL_DIM);
+    _tft->setCursor(cx - 36, 154);
+    snprintf(buf, sizeof(buf), "Attempt %d / 3", attempt + 1);
     _tft->print(buf);
+
+    if (elapsed > 0) {
+        _tft->setCursor(cx - 36, 170);
+        unsigned long sec = elapsed / 1000;
+        snprintf(buf, sizeof(buf), "Elapsed: %lus", sec);
+        _tft->print(buf);
+    }
+
+    int barX = cx - 86;
+    int barY = 194;
+    int barW = 172;
+    int barH = 6;
+    int animPos = (millis() / 40) % (barW * 2);
+    int fillEnd = (animPos < barW) ? animPos : (barW * 2 - animPos);
+    _tft->fillRoundRect(barX, barY, barW, barH, 2, COL_BAR_BG);
+    if (fillEnd > 0) {
+        _tft->fillRoundRect(barX, barY, fillEnd, barH, 2, COLOR_CYAN);
+    }
 }
 
+// ─── Format Helpers ──────────────────────────────────────────
 String DisplayManager::_formatBytes(uint32_t bytes) {
     if (bytes >= 1073741824) return String((float)bytes / 1073741824, 1) + "GB";
     if (bytes >= 1048576) return String((float)bytes / 1048576, 1) + "MB";
@@ -117,122 +183,15 @@ String DisplayManager::_formatUptime(uint32_t seconds) {
     uint32_t d = seconds / 86400;
     uint32_t h = (seconds % 86400) / 3600;
     uint32_t m = (seconds % 3600) / 60;
-    if (d > 0) return String(d) + "d" + String(h) + "h";
-    if (h > 0) return String(h) + "h" + String(m) + "m";
+    if (d > 0) return String(d) + "d " + String(h) + "h";
+    if (h > 0) return String(h) + "h " + String(m) + "m";
     return String(m) + "m";
 }
 
-void DisplayManager::_drawHeader(bool wifiConnected, uint32_t uptime) {
-    _tft->fillRect(0, 0, DRAW_W, 10, COLOR_BG);
-    _tft->setTextSize(1);
-    _tft->setTextColor(wifiConnected ? COLOR_GREEN : COLOR_RED);
-    _tft->setCursor(0, 1);
-    _tft->print(wifiConnected ? "W" : "X");
-    _tft->setTextColor(COLOR_CYAN);
-    _tft->setCursor(8, 1);
-    _tft->print("OWRT");
-
-    char buf[12];
-    uint32_t sec = uptime;
-    if (sec >= 86400)
-        snprintf(buf, sizeof(buf), "%ud%uh", sec / 86400, (sec % 86400) / 3600);
-    else if (sec >= 3600)
-        snprintf(buf, sizeof(buf), "%uh%um", sec / 3600, (sec % 3600) / 60);
-    else
-        snprintf(buf, sizeof(buf), "%um%us", sec / 60, sec % 60);
-    _tft->setTextColor(COLOR_WHITE);
-    _tft->setCursor(DRAW_W - 72, 1);
-    _tft->print(buf);
-
-    struct tm t;
-    if (getLocalTime(&t, 1000)) {
-        snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
-        _tft->setTextColor(COLOR_WHITE);
-        _tft->setCursor(DRAW_W - 30, 1);
-        _tft->print(buf);
-    }
-}
-
-void DisplayManager::_drawBar(int x, int y, int w, int h, float pct, float maxPct, uint16_t color) {
-    _tft->fillRect(x, y, w, h, COLOR_BAR_BG);
-    int fillW = (int)(w * pct / maxPct + 0.5f);
-    if (fillW > w) fillW = w;
-    if (fillW > 0) {
-        _tft->fillRect(x, y, fillW, h, color);
-    }
-}
-
-void DisplayManager::_drawCPU(float usage, int cores) {
-    _tft->fillRect(0, 12, DRAW_W, 14, COLOR_BG);
-    _tft->setTextSize(1);
-    _tft->setTextColor(COLOR_CYAN);
-    _tft->setCursor(0, 13);
-    _tft->print("CPU");
-
-    float maxPct = cores * 100.0f;
-    char buf[12];
-    snprintf(buf, sizeof(buf), "%.0f%%", usage);
-    _tft->setTextColor(COLOR_WHITE);
-    _tft->setCursor(20, 13);
-    _tft->print(buf);
-
-    float ratio = usage / maxPct;
-    uint16_t barColor = ratio > 0.8f ? COLOR_RED : (ratio > 0.5f ? COLOR_YELLOW : COLOR_GREEN);
-    _drawBar(56, 14, 63, 6, usage, maxPct, barColor);
-
-    _drawMiniGraph(120, 13, 35, 12, _cpuHistory, HISTORY_SIZE, _histFull, COLOR_CYAN, maxPct);
-}
-
-void DisplayManager::_drawMemory(float usage, uint32_t total, uint32_t used) {
-    _tft->fillRect(0, 26, DRAW_W, 14, COLOR_BG);
-    _tft->setTextSize(1);
-    _tft->setTextColor(COLOR_ORANGE);
-    _tft->setCursor(0, 27);
-    _tft->print("MEM");
-
-    char buf[12];
-    if (used >= 1024)
-        snprintf(buf, sizeof(buf), "%.1fG", used / 1024.0f);
-    else
-        snprintf(buf, sizeof(buf), "%uM", used);
-    _tft->setTextColor(COLOR_WHITE);
-    _tft->setCursor(20, 27);
-    _tft->print(buf);
-
-    uint16_t barColor = usage > 80 ? COLOR_RED : (usage > 60 ? COLOR_YELLOW : COLOR_GREEN);
-    _drawBar(56, 30, 63, 6, usage, 100.0f, barColor);
-
-    _drawMiniGraph(120, 27, 35, 12, _memHistory, HISTORY_SIZE, _histFull, COLOR_ORANGE);
-}
-
-void DisplayManager::_drawNetwork(uint32_t rxRate, uint32_t txRate) {
-    _tft->fillRect(0, 41, DRAW_W, 12, COLOR_BG);
-    _tft->setTextSize(1);
-
-    _tft->setTextColor(COLOR_GREEN);
-    _tft->setCursor(0, 42);
-    _tft->print("D:");
-    _tft->setTextColor(COLOR_WHITE);
-    _tft->setCursor(12, 42);
-    _tft->print(_formatBytes(rxRate) + "/s");
-
-    _tft->setTextColor(COLOR_MAGENTA);
-    _tft->setCursor(83, 42);
-    _tft->print("U:");
-    _tft->setTextColor(COLOR_WHITE);
-    _tft->setCursor(95, 42);
-    _tft->print(_formatBytes(txRate) + "/s");
-}
-
-void DisplayManager::_drawUptime(uint32_t seconds) {
-    _tft->setTextColor(COLOR_GRAY);
-    _tft->setCursor(70, 1);
-    _tft->print("UP:" + _formatUptime(seconds));
-}
-
-void DisplayManager::_drawMiniGraph(int x, int y, int w, int h, float *data, int len, bool full, uint16_t color, float maxVal) {
+// ─── Sparkline ───────────────────────────────────────────────
+void DisplayManager::_drawSparkline(int x, int y, int w, int h, float *data, int len, bool full, uint16_t color, float maxVal) {
     _tft->fillRect(x, y, w, h, COLOR_BG);
-    _tft->drawRect(x, y, w, h, COLOR_DARKGRAY);
+    _tft->drawRect(x, y, w, h, COL_BORDER);
 
     int count = full ? len : _histIdx;
     if (count < 2) return;
@@ -258,86 +217,259 @@ void DisplayManager::_drawMiniGraph(int x, int y, int w, int h, float *data, int
     }
 }
 
-void DisplayManager::markFullRedraw() {
-    _needsFullRedraw = true;
+// ─── Dashboard ───────────────────────────────────────────────
+void DisplayManager::_drawDashboard(const RouterStatus &status, bool wifiConnected) {
+    if (!_dashInited) {
+        _tft->fillScreen(COLOR_BG);
+        _dashInited = true;
+    }
+
+    // ===== Status Bar =====
+    _tft->fillRect(0, 0, SCREEN_WIDTH, 14, COL_STATUS_BG);
+    _tft->fillCircle(8, 7, 4, wifiConnected ? COLOR_GREEN : COLOR_RED);
+    _tft->setTextSize(1);
+    _tft->setTextColor(COLOR_CYAN);
+    _tft->setCursor(18, 3);
+    _tft->print("OWRT");
+
+    char buf[20];
+    _tft->setTextColor(COL_TEXT);
+    _tft->setCursor(56, 3);
+    snprintf(buf, sizeof(buf), "UP %s", _formatUptime(status.uptime).c_str());
+    _tft->print(buf);
+
+    struct tm t;
+    if (getLocalTime(&t, 500)) {
+        snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
+        _tft->setTextColor(COL_TEXT);
+        _tft->setCursor(SCREEN_WIDTH - 42, 3);
+        _tft->print(buf);
+    }
+
+    // ===== Helper: draw a metric card =====
+    // Each card: colored left accent bar + content
+    // Returns next y position after the card
+    auto drawCard = [&](int y, const char* label, uint16_t accentColor,
+                        float pct, float pctMax, float* hist,
+                        uint16_t histColor) -> int {
+        int cardH = 50;
+        int cardY = y;
+        int cardX = PAD;
+        int cardW = SCREEN_WIDTH - PAD * 2;
+
+        _tft->fillRoundRect(cardX, cardY, cardW, cardH, CARD_R, COL_CARD);
+        _tft->fillRect(cardX + 2, cardY + 4, 3, cardH - 8, accentColor);
+
+        _tft->setTextSize(1);
+        _tft->setTextColor(COL_LABEL);
+        _tft->setCursor(cardX + 12, cardY + 8);
+        _tft->print(label);
+
+        _tft->setFont(&FreeSansBold12pt7b);
+        _tft->setTextColor(COL_TEXT);
+        _tft->setCursor(cardX + 58, cardY + 24);
+        snprintf(buf, sizeof(buf), "%.0f%%", pct);
+        _tft->print(buf);
+        _tft->setFont(NULL);
+
+        float ratio = pct / pctMax;
+        uint16_t barColor = _barColor(ratio);
+        int barW = cardW - 62 - 10;
+        int barH = 6;
+        int barX = cardX + 62;
+        int barYc = cardY + 28;
+        _tft->fillRoundRect(barX, barYc, barW, barH, 2, COL_BAR_BG);
+        int fillW = (int)(barW * ratio + 0.5f);
+        if (fillW > barW) fillW = barW;
+        if (fillW > 0) {
+            _tft->fillRoundRect(barX, barYc, fillW, barH, 2, barColor);
+        }
+
+        _drawSparkline(cardX + 12, cardY + 36, cardW - 24, 11, hist, HISTORY_SIZE, _histFull, histColor, pctMax);
+
+        return y + cardH + 2;
+    };
+
+    int yPos = 16;
+
+    // CPU card
+    float cpuMax = status.cpuCores * 100.0f;
+    yPos = drawCard(yPos, "CPU", COLOR_CYAN, status.cpuUsage, cpuMax, _cpuHistory, COLOR_CYAN);
+
+    // MEM card
+    yPos = drawCard(yPos, "MEM", COLOR_ORANGE, status.memUsage, 100.0f, _memHistory, COLOR_ORANGE);
+
+    // Network card
+    int netY = yPos;
+    int netH = 34;
+    _tft->fillRoundRect(PAD, netY, SCREEN_WIDTH - PAD * 2, netH, CARD_R, COL_CARD);
+    _tft->fillRect(PAD + 2, netY + 4, 3, netH - 8, COLOR_GREEN);
+
+    _tft->setTextSize(1);
+    _tft->setTextColor(COL_LABEL);
+    _tft->setCursor(PAD + 12, netY + 4);
+    _tft->print("NET");
+
+    _tft->setTextColor(COL_TEXT);
+    _tft->setCursor(PAD + 12, netY + 18);
+    _tft->print("RX ");
+    _tft->setTextColor(COLOR_GREEN);
+    _tft->print(_formatBytes(status.rxRate) + "/s");
+
+    _tft->setTextColor(COL_TEXT);
+    _tft->setCursor(130, netY + 18);
+    _tft->print("TX ");
+    _tft->setTextColor(COLOR_MAGENTA);
+    _tft->print(_formatBytes(status.txRate) + "/s");
+
+    yPos = netY + netH + 2;
+
+    // Info area
+    _tft->fillRect(0, yPos, SCREEN_WIDTH, 62, COLOR_BG);
+
+    _tft->setTextSize(1);
+    _tft->setTextColor(COL_LABEL);
+    _tft->setCursor(8, yPos + 2);
+    _tft->print("UP");
+    _tft->setTextColor(COL_TEXT);
+    _tft->setCursor(30, yPos + 2);
+    _tft->print(_formatUptime(status.uptime));
+
+    _tft->setTextColor(COL_LABEL);
+    _tft->setCursor(120, yPos + 2);
+    _tft->print("Clients");
+    _tft->setTextColor(COL_TEXT);
+    _tft->setCursor(164, yPos + 2);
+    snprintf(buf, sizeof(buf), "%d", status.clients);
+    _tft->print(buf);
+
+    _tft->setTextColor(COL_LABEL);
+    _tft->setCursor(8, yPos + 20);
+    _tft->print("Load");
+    _tft->setTextColor(COL_TEXT);
+    _tft->setCursor(40, yPos + 20);
+    snprintf(buf, sizeof(buf), "%.2f  %.2f  %.2f", status.loadAvg1, status.loadAvg5, status.loadAvg15);
+    _tft->print(buf);
+
+    _tft->setTextColor(COL_LABEL);
+    _tft->setCursor(8, yPos + 38);
+    _tft->print("WAN");
+    _tft->setTextColor(COLOR_CYAN);
+    _tft->setCursor(40, yPos + 38);
+    _tft->print(status.wanIP.length() > 0 ? status.wanIP : "---.---.---.---");
+
+    // Footer
+    _tft->fillRect(0, SCREEN_HEIGHT - 10, SCREEN_WIDTH, 10, COLOR_BG);
+    _tft->drawFastHLine(0, SCREEN_HEIGHT - 10, SCREEN_WIDTH, COL_DIM);
+    _tft->setTextSize(1);
+    _tft->setTextColor(COL_DIM);
+    _tft->setCursor(38, SCREEN_HEIGHT - 8);
+    _tft->print("ESP32 OWRT MON");
 }
 
+// ─── Main Update ────────────────────────────────────────────
 void DisplayManager::update(const RouterStatus &status, bool wifiConnected) {
-    _drawHeader(wifiConnected, status.uptime);
-    _tft->fillRect(0, 10, DRAW_W, DRAW_H - 10, COLOR_BG);
-
     if (status.valid) {
         _cpuHistory[_histIdx] = status.cpuUsage;
         _memHistory[_histIdx] = status.memUsage;
         _histIdx = (_histIdx + 1) % HISTORY_SIZE;
         if (_histIdx == 0) _histFull = true;
+        _drawDashboard(status, wifiConnected);
+    } else {
+        _dashInited = false;
+        _tft->fillScreen(COLOR_BG);
 
-        uint32_t memUsed = status.memTotal - status.memFree - status.memBuffered;
-        _drawCPU(status.cpuUsage, status.cpuCores);
-        _drawMemory(status.memUsage, status.memTotal, memUsed);
-        _drawNetwork(status.rxRate, status.txRate);
-
-        _tft->fillRect(0, 54, DRAW_W, 26, COLOR_BG);
+        _tft->fillRect(0, 0, SCREEN_WIDTH, 14, COL_STATUS_BG);
+        _tft->fillCircle(8, 7, 4, COLOR_GREEN);
         _tft->setTextSize(1);
-        _tft->setTextColor(COLOR_WHITE);
-        _tft->setCursor(0, 55);
-        char buf[24];
-        snprintf(buf, sizeof(buf), "L:%.1f %.1f", status.loadAvg1, status.loadAvg5);
-        _tft->print(buf);
-        _tft->setCursor(83, 55);
-        snprintf(buf, sizeof(buf), "C:%d", status.clients);
-        _tft->print(buf);
-
         _tft->setTextColor(COLOR_CYAN);
-        _tft->setCursor(0, 66);
-        _tft->print("W:");
-        _tft->setTextColor(COLOR_WHITE);
-        _tft->setCursor(12, 66);
-        _tft->print(status.wanIP.length() > 0 ? status.wanIP : "---");
+        _tft->setCursor(18, 3);
+        _tft->print("OWRT");
+
+        bool blinkOn = (millis() / 500) % 2;
+        int cx = SCREEN_WIDTH / 2;
+        _tft->fillCircle(cx, 90, 6, blinkOn ? COLOR_CYAN : COL_DIM);
+        _tft->drawCircle(cx, 90, 6, COL_DIM);
+
+        _tft->setFont(&FreeSansBold12pt7b);
+        _tft->setTextColor(COLOR_CYAN);
+        _tft->setCursor(42, 126);
+        _tft->print("Fetching");
+        _tft->setFont(NULL);
+
+        _tft->setTextSize(1);
+        _tft->setTextColor(COL_DIM);
+        _tft->setCursor(30, 148);
+        _tft->print("First data...");
+
+        _tft->fillRect(0, SCREEN_HEIGHT - 10, SCREEN_WIDTH, 10, COLOR_BG);
+        _tft->drawFastHLine(0, SCREEN_HEIGHT - 10, SCREEN_WIDTH, COL_DIM);
+        _tft->setTextSize(1);
+        _tft->setTextColor(COL_DIM);
+        _tft->setCursor(38, SCREEN_HEIGHT - 8);
+        _tft->print("ESP32 OWRT MON");
     }
 }
 
+// ─── Time Update ────────────────────────────────────────────
 void DisplayManager::updateTime() {
-    char buf[12];
     struct tm t;
+    char buf[8];
     if (getLocalTime(&t, 0)) {
-        _tft->fillRect(DRAW_W - 30, 0, 30, 10, COLOR_BG);
         snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
-        _tft->setTextColor(COLOR_WHITE);
-        _tft->setCursor(DRAW_W - 30, 1);
+        _tft->fillRect(SCREEN_WIDTH - 46, 0, 46, 14, COL_STATUS_BG);
+        _tft->setTextColor(COL_TEXT);
+        _tft->setCursor(SCREEN_WIDTH - 42, 3);
         _tft->print(buf);
     }
 }
 
+// ─── Display Diagnostics ────────────────────────────────────
 void DisplayManager::runDiagnostics() {
-    _tft->fillScreen(ST7735_RED);
+    _tft->fillScreen(ST77XX_RED);
     delay(500);
-    _tft->fillScreen(ST7735_GREEN);
+    _tft->fillScreen(ST77XX_GREEN);
     delay(500);
-    _tft->fillScreen(ST7735_BLUE);
+    _tft->fillScreen(ST77XX_BLUE);
     delay(500);
     _tft->fillScreen(COLOR_BG);
 
+    _tft->fillRoundRect(10, 10, 220, 80, CARD_R, COL_CARD);
+    _tft->fillRect(12, 14, 3, 72, COLOR_CYAN);
+
     _tft->setTextSize(1);
-    _tft->setTextColor(ST7735_WHITE);
-    _tft->setCursor(3, 3);
-    _tft->print("Display OK");
-    _tft->setCursor(3, 18);
-    _tft->print("CS:");
+    _tft->setTextColor(COLOR_GREEN);
+    _tft->setCursor(22, 18);
+    _tft->print("ST7789 Init OK");
+
+    _tft->setTextColor(COL_LABEL);
+    _tft->setCursor(22, 36);
+    _tft->print("CS:     DC:");
+    _tft->setTextColor(COL_TEXT);
+    _tft->setCursor(42, 36);
     _tft->print(TFT_CS);
-    _tft->setCursor(3, 28);
-    _tft->print("DC:");
+    _tft->setCursor(106, 36);
     _tft->print(TFT_DC);
-    _tft->setCursor(3, 38);
-    _tft->print("RST:");
+
+    _tft->setTextColor(COL_LABEL);
+    _tft->setCursor(22, 52);
+    _tft->print("RST:    BLK:");
+    _tft->setTextColor(COL_TEXT);
+    _tft->setCursor(46, 52);
     _tft->print(TFT_RST);
-    _tft->setCursor(3, 48);
-    _tft->print("BLK:");
+    _tft->setCursor(110, 52);
     _tft->print(TFT_BLK);
-    _tft->setCursor(3, 60);
-    _tft->print("SCLK:");
+
+    _tft->setTextColor(COL_LABEL);
+    _tft->setCursor(22, 68);
+    _tft->print("SCLK:   MOSI:");
+    _tft->setTextColor(COL_TEXT);
+    _tft->setCursor(56, 68);
     _tft->print(TFT_SCLK);
-    _tft->setCursor(78, 60);
-    _tft->print("MOSI:");
+    _tft->setCursor(120, 68);
     _tft->print(TFT_MOSI);
+
+    _tft->setTextColor(COL_DIM);
+    _tft->setCursor(30, 130);
+    _tft->print("Diagnostics OK");
 }

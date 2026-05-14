@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 #include <Adafruit_GFX.h>
-#include <Adafruit_ST7735.h>
+#include <Adafruit_ST7789.h>
 #include <SPI.h>
 #include "config.h"
 #include "openwrt_client.h"
@@ -13,30 +13,25 @@ public:
     void begin();
     void showBootScreen();
     void showError(const String &msg);
-    void showNoWifi();
     void showConnecting(int attempt, unsigned long elapsed);
     void update(const RouterStatus &status, bool wifiConnected);
     void updateTime();
-    void markFullRedraw();
     void runDiagnostics();
 
 private:
-    Adafruit_ST7735* _tft = nullptr;
+    Adafruit_ST7789* _tft = nullptr;
 
     float _cpuHistory[HISTORY_SIZE];
     float _memHistory[HISTORY_SIZE];
     int _histIdx = 0;
     bool _histFull = false;
-    bool _needsFullRedraw = true;
+    bool _dashInited = false;
 
-    uint16_t _color565(uint8_t r, uint8_t g, uint8_t b);
-    void _drawHeader(bool wifiConnected, uint32_t uptime);
-    void _drawCPU(float usage, int cores);
-    void _drawMemory(float usage, uint32_t total, uint32_t used);
-    void _drawNetwork(uint32_t rxRate, uint32_t txRate);
-    void _drawUptime(uint32_t seconds);
-    void _drawBar(int x, int y, int w, int h, float pct, float maxPct, uint16_t color);
-    void _drawMiniGraph(int x, int y, int w, int h, float *data, int len, bool full, uint16_t color, float maxVal = 100.0f);
+    void _drawPanel(int x, int y, int w, int h, int r);
+    void _drawLed(int cx, int cy, int r, uint16_t color);
+    void _drawDashboard(const RouterStatus &status, bool wifiConnected);
+    void _drawSparkline(int x, int y, int w, int h, float *data, int len, bool full, uint16_t color, float maxVal = 100.0f);
     String _formatBytes(uint32_t bytes);
     String _formatUptime(uint32_t seconds);
+    uint16_t _barColor(float ratio);
 };

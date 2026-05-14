@@ -41,7 +41,7 @@ void WifiManager::loop() {
             break;
 
         case WIFI_STATE_FAILED:
-            if (millis() - _stateStart > 15000) {
+            if (millis() - _stateStart > 8000) {
                 _connectAttempts = 0;
                 _state = WIFI_STATE_IDLE;
             }
@@ -51,10 +51,6 @@ void WifiManager::loop() {
 
 bool WifiManager::isConnected() {
     return _state == WIFI_STATE_CONNECTED;
-}
-
-String WifiManager::getIP() {
-    return WiFi.localIP().toString();
 }
 
 WifiState WifiManager::getState() {

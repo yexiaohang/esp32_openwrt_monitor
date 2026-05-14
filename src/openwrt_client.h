@@ -42,7 +42,7 @@ private:
     uint64_t _prevTotal = 0;
     bool _hasProcStat = false;
 
-    String _rpcCall(const String &url, const String &body, bool useBasicAuth);
+    String _rpcCall(const String &url, const String &body);
     String _ubusCall(const String &obj, const String &method, const String &params);
     bool _login();
     bool _readProcStat(float &cpuUsage);
